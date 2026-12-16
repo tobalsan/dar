@@ -50,7 +50,6 @@ fn codex_app_server_calls_echo_upper_through_host_bridge() {
     let mut child = Command::new("codex")
         .arg("app-server")
         .args(["-c", "approval_policy=\"never\""])
-        .args(["-c", "sandbox_permissions=[\"disk-full-read-access\"]"])
         .args(["-c", &format!("mcp_servers.dar.command={bridge:?}")])
         .args([
             "-c",

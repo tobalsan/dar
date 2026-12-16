@@ -61,8 +61,6 @@ fn codex_args(p: &SpawnParams<'_>) -> Vec<OsString> {
         OsString::from("app-server"),
         OsString::from("-c"),
         OsString::from("approval_policy=\"never\""),
-        OsString::from("-c"),
-        OsString::from("sandbox_permissions=[\"disk-full-read-access\", \"disk-write-access\"]"),
     ];
     if let Some(ref model) = p.model {
         args.push(OsString::from("-c"));
@@ -931,9 +929,8 @@ mod tests {
             "approval_policy flag missing: {args:?}"
         );
         assert!(
-            args.windows(2)
-                .any(|w| w[0] == "-c" && w[1].contains("sandbox_permissions")),
-            "sandbox_permissions flag missing: {args:?}"
+            !args.iter().any(|a| a.contains("sandbox_permissions")),
+            "sandbox_permissions must not be passed: {args:?}"
         );
         assert!(
             args.windows(2)
@@ -1003,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_approval_and_sandbox_always_set_even_without_model() {
+    fn codex_args_set_approval_policy_without_model_or_sandbox_override() {
         let workspace_root = Path::new("/tmp/agent/workspaces");
         let workspace = Path::new("/tmp/agent/workspaces/ISSUE-1");
         let p = params(None, workspace, workspace_root);
@@ -1016,9 +1013,8 @@ mod tests {
             "approval_policy missing without model: {args:?}"
         );
         assert!(
-            args.windows(2)
-                .any(|w| w[0] == "-c" && w[1].contains("sandbox_permissions")),
-            "sandbox_permissions missing without model: {args:?}"
+            !args.iter().any(|a| a.contains("sandbox_permissions")),
+            "sandbox_permissions must not be passed without model: {args:?}"
         );
         assert!(
             !args

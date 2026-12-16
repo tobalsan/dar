@@ -299,8 +299,6 @@ fn codex_args(params: &ChatSessionParams) -> Vec<OsString> {
         OsString::from("app-server"),
         OsString::from("-c"),
         OsString::from("approval_policy=\"never\""),
-        OsString::from("-c"),
-        OsString::from("sandbox_permissions=[\"disk-full-read-access\", \"disk-write-access\"]"),
     ];
     if let Some(model) = &params.model {
         args.push(OsString::from("-c"));
@@ -1218,6 +1216,25 @@ mod tests {
         );
         let flag = args[provider_flag_idx.unwrap() + 1].to_string_lossy();
         assert!(flag.contains("azure"), "provider value missing: {flag}");
+    }
+
+    #[test]
+    fn codex_args_set_approval_policy_without_sandbox_permissions() {
+        let root = Path::new("/agent");
+        let sessions = Path::new("/agent/data/tui/sessions");
+        let params = ChatSessionParams::builder("", root, sessions).build();
+        let args = codex_args(&params);
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "-c" && w[1].to_string_lossy().contains("approval_policy")),
+            "approval_policy flag missing: {args:?}"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("sandbox_permissions")),
+            "sandbox_permissions must not be passed: {args:?}"
+        );
     }
 
     #[tokio::test]
