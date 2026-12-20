@@ -163,7 +163,7 @@ Already-running children and sibling MCP bridge processes retain their own
 environment until they exit. The `reload_secrets` MCP tool refreshes only its
 bridge-local process; the live host converges on its next poll.
 
-Every runner receives the following `AGENT_*` variables. Hook scripts receive
+External runners receive the following variables. Hook scripts receive
 `AGENT_PROJECT_ID`, `AGENT_ISSUE_ID`, `AGENT_ISSUE_IDENTIFIER`,
 `AGENT_WORKSPACE`, and `AGENT_RUN_ID`.
 
@@ -172,6 +172,7 @@ Every runner receives the following `AGENT_*` variables. Hook scripts receive
 | `AGENT_ISSUE_IDENTIFIER` | Issue identifier, e.g. `PROJ-42` |
 | `AGENT_ISSUE_ID` | Same as above (alias) |
 | `AGENT_RUN_ID` | Unique run attempt ID |
+| `DAR_RUN_MARKER` | Non-secret ownership marker equal to the run attempt ID |
 | `AGENT_PROJECT_ID` | Agent/project ID |
 | `AGENT_WORKSPACE` | Absolute path to the per-issue workspace dir |
 | `AGENT_WORKSPACE_ROOT` | Absolute path to the shared workspaces root |

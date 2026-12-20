@@ -1983,6 +1983,38 @@ impl Orchestrator {
 
         match self.runner.spawn(params).await {
             Ok(handle) => {
+                let cleanup_run_id = run_id.clone();
+                let cleanup_issue = issue.identifier.clone();
+                let store = self.state.store.clone();
+                let handle = handle.on_exit(move || {
+                    tokio::task::spawn_blocking(move || {
+                        let report = runner_core::cleanup_marked_processes(
+                            &cleanup_run_id,
+                            Duration::from_secs(5),
+                        );
+                        if report.matched == 0 && report.failed == 0 {
+                            return;
+                        }
+                        let counts = format!(
+                            "matched={} exited_after_term={} killed={} skipped={} failed={}",
+                            report.matched,
+                            report.exited_after_term,
+                            report.killed,
+                            report.skipped,
+                            report.failed,
+                        );
+                        logging::ev(&cleanup_issue, "process_cleanup", &counts);
+                        if let Err(error) = store.insert_event(&NewEvent {
+                            run_id: Some(&cleanup_run_id),
+                            issue_identifier: &cleanup_issue,
+                            kind: "lifecycle",
+                            payload: &format!("process_cleanup {counts}"),
+                            ts: Utc::now(),
+                        }) {
+                            tracing::warn!(issue = %cleanup_issue, "process_cleanup SQLite write failed: {error:#}");
+                        }
+                    });
+                });
                 let pid = handle.pid();
                 // Persist the new run to SQLite.
                 if let Err(e) = self.state.store.insert_run(&NewRun {
@@ -3067,6 +3099,8 @@ fn runner_service_id(raw: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod process_cleanup;
     use super::*;
     use crate::config::{AgentConfig, DashboardConfig, HitlConfig, RunnerConfig};
     use crate::paths::AgentPaths;

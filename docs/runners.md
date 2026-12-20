@@ -16,6 +16,29 @@ subprocess tree. `pi` persists per-issue session dirs under
 `pi-sessions/ISSUE-N/`; `opencode` under `opencode-sessions/ISSUE-N/` (isolated
 XDG dirs + config, with host opencode credentials copied in).
 
+## Process cleanup
+
+When an orchestrator run attempt ends on macOS or Linux, Dar also checks for
+surviving processes owned by the same OS user, including detached descendants.
+Dar signals only processes carrying the attempt's exact `DAR_RUN_MARKER`.
+It rechecks their start time and marker before each signal, sends SIGTERM first,
+and gives survivors up to five seconds before SIGKILL. This runs in the
+background alongside the existing process-group shutdown. Cleanup events
+record counts for the attempt.
+
+- Processes with unreadable environments or a missing marker are skipped. This
+  includes processes whose environment was stripped by `env -i`, tools that
+  rebuild their environment, Codex's `inherit = "none"`, and apps started
+  through macOS LaunchServices (including `open`). macOS can also hide the
+  environment of protected system binaries.
+- Abrupt Dar exit, such as SIGKILL, a crash, or power loss, bypasses the cleanup.
+  On startup, Dar only stops the recorded runner process groups.
+- Cleanup on graceful Dar shutdown is best effort. Dar can exit before the
+  grace period ends.
+- Scheduler jobs and chat sessions have no marker-based cleanup. The builtin
+  runner's bash tool does not add a marker, and lifecycle hooks do not add one.
+  A nested Dar overwrites the marker for its own runner's descendants.
+
 ## Builtin runner
 
 `runner.use: builtin` runs the agent loop in-process — no `pi`/`codex`/`opencode`
