@@ -283,6 +283,7 @@ pub struct RunnerHandle {
     pub pid: u32,
     kill_tx: oneshot::Sender<KillReason>,
     done: tokio::task::JoinHandle<ExitKind>,
+    supervision: tokio::task::AbortHandle,
     /// Turn boundaries reported by the runner (turn-capable runners only).
     ended_rx: Option<tokio::sync::mpsc::UnboundedReceiver<TurnEnded>>,
     /// Decisions the orchestrator feeds back at each boundary.
@@ -300,6 +301,7 @@ impl RunnerHandle {
         Self {
             pid,
             kill_tx,
+            supervision: done.abort_handle(),
             done,
             ended_rx: None,
             decision_tx: None,
@@ -323,6 +325,7 @@ impl RunnerHandle {
         Self {
             pid,
             kill_tx,
+            supervision: done.abort_handle(),
             done,
             ended_rx: Some(ended_rx),
             decision_tx: Some(decision_tx),
@@ -335,8 +338,9 @@ impl RunnerHandle {
 
     /// Non-consuming completion check so the orchestrator can poll a stored
     /// handle each tick, then `take()` + `wait()` to collect the `ExitKind`.
+    /// Observes runner supervision independently of exit hooks.
     pub fn is_finished(&self) -> bool {
-        self.done.is_finished()
+        self.supervision.is_finished()
     }
 
     /// Whether this handle was constructed turn-capable. Turn-opt-out handles
@@ -368,6 +372,18 @@ impl RunnerHandle {
         }
     }
 
+    /// Run a short hook when supervision ends, even if the handle is dropped.
+    /// The hook should schedule any blocking work separately.
+    pub fn on_exit(mut self, hook: impl FnOnce() + Send + 'static) -> Self {
+        let done = self.done;
+        self.done = tokio::spawn(async move {
+            let exit = done.await.unwrap_or(ExitKind::Abnormal(None));
+            hook();
+            exit
+        });
+        self
+    }
+
     /// Await the run to completion and return its classified exit.
     pub async fn wait(self) -> ExitKind {
         self.done.await.unwrap_or(ExitKind::Abnormal(None))
@@ -383,5 +399,70 @@ impl RunnerHandle {
         let Self { kill_tx, done, .. } = self;
         let _ = kill_tx.send(why);
         done.await.unwrap_or(ExitKind::Abnormal(None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn attaching_hook_preserves_already_finished_supervision() {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (kill_tx, _) = oneshot::channel();
+                let task = tokio::spawn(async { ExitKind::Normal });
+                let handle = RunnerHandle::new(42, kill_tx, task);
+                while !handle.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+                let handle = handle.on_exit(|| {}).on_exit(|| {});
+                assert!(handle.is_finished());
+                assert!(matches!(handle.wait().await, ExitKind::Normal));
+            });
+    }
+
+    #[test]
+    fn exit_hook_runs_for_wait_and_both_kill_paths() {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                for mode in 0..3 {
+                    let (kill_tx, kill_rx) = oneshot::channel();
+                    let (hook_tx, hook_rx) = oneshot::channel();
+                    let calls = Arc::new(AtomicUsize::new(0));
+                    let hook_calls = calls.clone();
+                    let task = tokio::spawn(async move {
+                        if mode == 0 {
+                            ExitKind::Abnormal(Some(17))
+                        } else {
+                            assert!(matches!(kill_rx.await, Ok(KillReason::Reconcile)));
+                            ExitKind::Normal
+                        }
+                    });
+                    let handle = RunnerHandle::new(42, kill_tx, task).on_exit(move || {
+                        hook_calls.fetch_add(1, Ordering::SeqCst);
+                        hook_tx.send(()).unwrap();
+                    });
+                    assert_eq!(handle.pid(), 42);
+                    match mode {
+                        0 => assert!(matches!(handle.wait().await, ExitKind::Abnormal(Some(17)))),
+                        1 => assert!(matches!(
+                            handle.request_kill_and_wait(KillReason::Reconcile).await,
+                            ExitKind::Normal
+                        )),
+                        _ => handle.request_kill(KillReason::Reconcile),
+                    }
+                    hook_rx.await.unwrap();
+                    assert_eq!(calls.load(Ordering::SeqCst), 1);
+                }
+            });
     }
 }

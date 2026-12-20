@@ -107,12 +107,13 @@ pub fn effective_command(command: &str, default: &str) -> OsString {
     }
 }
 
-/// `AGENT_*` env vars that every runner receives.
+/// Environment variables shared by the external runners.
 ///
 /// Full list:
 ///   - `AGENT_ISSUE_IDENTIFIER` — issue identifier (e.g. `PROJ-42`)
 ///   - `AGENT_ISSUE_ID`         — same value (alias for back-compat with scripts)
 ///   - `AGENT_RUN_ID`           — unique run attempt ID
+///   - `DAR_RUN_MARKER`        — non-secret ownership marker equal to the run attempt ID
 ///   - `AGENT_PROJECT_ID`       — project/agent ID
 ///   - `AGENT_WORKSPACE`        — absolute path to the per-issue workspace dir
 ///   - `AGENT_WORKSPACE_ROOT`   — absolute path to the shared workspaces root
@@ -140,6 +141,10 @@ pub fn common_env(p: &SpawnParams<'_>) -> Vec<(OsString, OsString)> {
             OsString::from(&p.issue_id),
         ),
         (OsString::from("AGENT_RUN_ID"), OsString::from(&p.run_id)),
+        (
+            OsString::from(crate::process_cleanup::RUN_MARKER),
+            OsString::from(&p.run_id),
+        ),
         (
             OsString::from("AGENT_PROJECT_ID"),
             OsString::from(&p.issue_id),

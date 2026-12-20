@@ -18,6 +18,8 @@ pub use classify::{
     normalize_log_row, strip_ansi,
 };
 
+mod process_cleanup;
+pub use process_cleanup::{cleanup_marked_processes, CleanupReport};
 pub mod supervision;
 pub use supervision::{
     common_env, effective_command, env_with_session_dir, log_ev, register_scrubbed_env_key,

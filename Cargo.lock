@@ -1077,6 +1077,7 @@ dependencies = [
  "dar-cap-runner",
  "dar-host-api",
  "dar-tool-registry",
+ "libc",
  "nix 0.29.0",
  "serde_json",
  "tempfile",
