@@ -641,6 +641,50 @@ fn classify_jsonrpc_tool_call(
     }
 }
 
+/// Classify an ACP `session/update` notification. Only a finished tool call is
+/// a row on its own. Text chunks become rows through `AcpRowAssembler`.
+fn classify_acp_update(v: &serde_json::Value) -> ProtocolLine {
+    let Some(update) = v.pointer("/params/update") else {
+        return hidden();
+    };
+    let field = |key: &str| update.get(key).and_then(serde_json::Value::as_str);
+    if field("sessionUpdate") != Some("tool_call_update") {
+        return hidden();
+    }
+    let row_type = match field("status") {
+        Some("completed") => "tool_call",
+        Some("failed") => "error",
+        _ => return hidden(),
+    };
+    let input = update.get("rawInput");
+    let input_field = |key: &str| {
+        input
+            .and_then(|i| i.get(key))
+            .and_then(serde_json::Value::as_str)
+    };
+    let mcp_name = (field("name") == Some("call_mcp_tool"))
+        .then(|| {
+            Some(format!(
+                "{}.{}",
+                input_field("ServerName")?,
+                input_field("ToolName")?
+            ))
+        })
+        .flatten();
+    let text = mcp_name.unwrap_or_else(|| {
+        let label = |key| field(key).filter(|s| !s.is_empty());
+        label("title")
+            .or_else(|| label("name"))
+            .unwrap_or("tool")
+            .to_string()
+    });
+    ProtocolLine {
+        row_type,
+        text: strip_ansi(&text),
+        detail: input.map(serde_json::Value::to_string).unwrap_or_default(),
+    }
+}
+
 fn classify_jsonrpc_line(v: &serde_json::Value) -> ProtocolLine {
     let method = v.get("method").and_then(|m| m.as_str());
     let params = v.get("params");
@@ -650,6 +694,9 @@ fn classify_jsonrpc_line(v: &serde_json::Value) -> ProtocolLine {
     }
 
     let method = method.unwrap();
+    if method == "session/update" {
+        return classify_acp_update(v);
+    }
     let params_obj = params.and_then(|p| p.as_object());
     let item = params_obj
         .and_then(|p| p.get("item"))

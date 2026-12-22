@@ -127,6 +127,10 @@ const STOCK_EXTENSIONS: &[StockExtension] = &[
         factory: "runner_opencode::RunnerOpenCodeExtension",
     },
     StockExtension {
+        package: "runner-agy",
+        factory: "runner_agy::RunnerAgyExtension",
+    },
+    StockExtension {
         package: "runner-cli",
         factory: "runner_cli::RunnerCliExtension",
     },
@@ -248,6 +252,7 @@ const ALL_RUNNERS: &[&str] = &[
     "runner-pi",
     "runner-codex",
     "runner-opencode",
+    "runner-agy",
     "runner-cli",
     "runner-fake",
 ];
@@ -361,6 +366,7 @@ fn runner_package(use_: &str) -> Result<&'static str> {
         "pi" => Ok("runner-pi"),
         "codex" => Ok("runner-codex"),
         "opencode" => Ok("runner-opencode"),
+        "agy" => Ok("runner-agy"),
         "cli" => Ok("runner-cli"),
         "fake" => Ok("runner-fake"),
         "builtin" => Ok("runner-builtin"),
@@ -1506,6 +1512,21 @@ extensions:
     }
 
     #[test]
+    fn init_build_links_agy_runner_when_selected() {
+        assert_eq!(runner_package("agy").unwrap(), "runner-agy");
+        let temp = tempfile::tempdir().unwrap();
+        let agent = temp.path();
+        write_agent_yaml(agent, "files", "agy", "logs", "");
+
+        init_build(agent).unwrap();
+
+        let manifest = std::fs::read_to_string(agent.join(".dar/Cargo.toml")).unwrap();
+        let source = std::fs::read_to_string(agent.join(".dar/src/main.rs")).unwrap();
+        assert!(manifest.contains("runner-agy = { package = \"dar-runner-agy\", version = "));
+        assert!(source.contains("runner_agy::RunnerAgyExtension"));
+    }
+
+    #[test]
     fn init_build_includes_shared_runners_but_omits_builtin_unless_selected() {
         let temp = tempfile::tempdir().unwrap();
         let agent = temp.path();
@@ -1518,6 +1539,7 @@ extensions:
             "runner-pi",
             "runner-codex",
             "runner-opencode",
+            "runner-agy",
             "runner-cli",
             "runner-fake",
         ] {

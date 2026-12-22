@@ -1,3 +1,8 @@
+pub mod acp;
+pub use acp::{
+    is_acp_chunk_line, make_acp_initialize, make_acp_permission_approval, make_acp_session_new,
+    make_acp_session_prompt, make_acp_set_config_option, AcpRowAssembler,
+};
 pub mod bridge;
 pub use bridge::{
     codex_mcp_bridge_args, host_tool_bridge, host_tool_bridge_with_identity, make_initialize,

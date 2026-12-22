@@ -7,6 +7,7 @@ The runner backend spawns the child process that does the actual work for an iss
 | `pi` (default) | `pi` | JSON-RPC turn request over stdin |
 | `codex` | `codex` | `codex app-server` + JSON-RPC turn request |
 | `opencode` | `opencode` | `opencode serve` (local HTTP API + SSE event stream) |
+| `agy` | `agy` | `agy acp` (ACP JSON-RPC over stdio) |
 | `cli` | `sh` (configurable) | No stdin; reads from `AGENT_*` env vars |
 | `fake` | `sh` | Echoes `$AGENT_PROMPT`; test shim only |
 | `builtin` | none (in-process) | OpenAI-compatible streaming chat completions over HTTP |
@@ -93,6 +94,7 @@ runner default applies.
 |---|---|---|
 | `pi` | `--thinking <level>` | `none` (mapped to pi's `off`), `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `codex` | `-c model_reasoning_effort=<level>` | `minimal`, `low`, `medium`, `high`, `xhigh` |
+| `agy` | `session/set_config_option` `thought_level` | `low`, `medium`, `high`, `xhigh` |
 | `opencode` | ignored (`reasoningEffort` mapping deferred under ALG-226) | — |
 | `cli` / `fake` / `builtin` | ignored | — |
 
