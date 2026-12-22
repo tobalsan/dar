@@ -21,10 +21,10 @@ pub fn make_acp_initialize(id: u64) -> Value {
     })
 }
 
-/// `session/new`. `cwd` must be absolute. A non-empty `system_prompt` is
-/// appended to the Antigravity system prompt through `_meta`.
-pub fn make_acp_session_new(
-    id: u64,
+/// The params that `session/new` and `session/resume` share. `cwd` must be
+/// absolute. A non-empty `system_prompt` is appended to the Antigravity system
+/// prompt through `_meta`.
+fn session_params(
     cwd: &str,
     bridge: Option<&HostToolBridge>,
     system_prompt: Option<&str>,
@@ -46,7 +46,39 @@ pub fn make_acp_session_new(
             "antigravity": { "systemPrompt": { "append": system_prompt } }
         });
     }
+    params
+}
+
+pub fn make_acp_session_new(
+    id: u64,
+    cwd: &str,
+    bridge: Option<&HostToolBridge>,
+    system_prompt: Option<&str>,
+) -> Value {
+    let params = session_params(cwd, bridge, system_prompt);
     json!({ "jsonrpc": "2.0", "id": id, "method": "session/new", "params": params })
+}
+
+pub fn make_acp_session_resume(
+    id: u64,
+    session_id: &str,
+    cwd: &str,
+    bridge: Option<&HostToolBridge>,
+    system_prompt: Option<&str>,
+) -> Value {
+    let mut params = session_params(cwd, bridge, system_prompt);
+    params["sessionId"] = json!(session_id);
+    json!({ "jsonrpc": "2.0", "id": id, "method": "session/resume", "params": params })
+}
+
+/// The `session/cancel` notification. The pending `session/prompt` then
+/// resolves with `stopReason: "cancelled"`.
+pub fn make_acp_session_cancel(session_id: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": session_id }
+    })
 }
 
 pub fn make_acp_set_config_option(
@@ -429,6 +461,25 @@ mod tests {
             full["params"]["_meta"]["antigravity"]["systemPrompt"]["append"],
             "identity"
         );
+    }
+
+    #[test]
+    fn session_resume_shares_the_session_new_params() {
+        let bridge = HostToolBridge {
+            command: "/opt/dar".to_string(),
+            args: vec!["__mcp-bridge".to_string()],
+        };
+        let new = make_acp_session_new(2, "/ws/item", Some(&bridge), Some("identity"));
+        let resume = make_acp_session_resume(2, "s", "/ws/item", Some(&bridge), Some("identity"));
+        assert_eq!(resume["method"], "session/resume");
+        let mut expected = new["params"].clone();
+        expected["sessionId"] = json!("s");
+        assert_eq!(resume["params"], expected);
+
+        let cancel = make_acp_session_cancel("s");
+        assert_eq!(cancel["method"], "session/cancel");
+        assert_eq!(cancel["params"], json!({ "sessionId": "s" }));
+        assert!(cancel.get("id").is_none());
     }
 
     #[test]

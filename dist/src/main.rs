@@ -20,6 +20,7 @@ async fn main() {
         chat_opencode::ChatOpenCodeExtension,
         chat_pi::ChatPiExtension,
         chat_codex::ChatCodexExtension,
+        chat_agy::ChatAgyExtension,
         chat_web::ChatWebExtension::default(),
         tui::TuiExtension,
     ])
@@ -71,6 +72,7 @@ mod tests {
                 "chat_opencode::ChatOpenCodeExtension",
                 "chat_pi::ChatPiExtension",
                 "chat_codex::ChatCodexExtension",
+                "chat_agy::ChatAgyExtension",
                 "chat_web::ChatWebExtension::default()",
                 "tui::TuiExtension",
             ]

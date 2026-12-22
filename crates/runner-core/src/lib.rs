@@ -1,7 +1,8 @@
 pub mod acp;
 pub use acp::{
-    is_acp_chunk_line, make_acp_initialize, make_acp_permission_approval, make_acp_session_new,
-    make_acp_session_prompt, make_acp_set_config_option, AcpRowAssembler,
+    is_acp_chunk_line, make_acp_initialize, make_acp_permission_approval, make_acp_session_cancel,
+    make_acp_session_new, make_acp_session_prompt, make_acp_session_resume,
+    make_acp_set_config_option, AcpRowAssembler,
 };
 pub mod bridge;
 pub use bridge::{

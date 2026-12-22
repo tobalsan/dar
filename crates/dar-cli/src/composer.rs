@@ -155,6 +155,10 @@ const STOCK_EXTENSIONS: &[StockExtension] = &[
         factory: "chat_codex::ChatCodexExtension",
     },
     StockExtension {
+        package: "chat-agy",
+        factory: "chat_agy::ChatAgyExtension",
+    },
+    StockExtension {
         package: "chat-web",
         factory: "chat_web::ChatWebExtension::default()",
     },
@@ -374,7 +378,7 @@ fn runner_package(use_: &str) -> Result<&'static str> {
     }
 }
 
-const ALL_CHATS: &[&str] = &["chat-pi", "chat-codex", "chat-opencode"];
+const ALL_CHATS: &[&str] = &["chat-pi", "chat-codex", "chat-opencode", "chat-agy"];
 
 fn foreground_packages(selection: &AgentSelection) -> Result<Vec<&'static str>> {
     match selection.foreground.as_str() {
@@ -1437,6 +1441,8 @@ mod tests {
         assert!(source.contains("frontend_log::FrontendLogExtension"));
         assert!(source.contains("chat_pi::ChatPiExtension"));
         assert!(source.contains("tui::TuiExtension"));
+        assert!(manifest.contains("chat-agy = { package = \"dar-chat-agy\", version = "));
+        assert!(source.contains("chat_agy::ChatAgyExtension"));
     }
 
     #[test]
@@ -1705,6 +1711,8 @@ extensions:
         assert!(manifest.contains("chat-pi = { package = "));
         assert!(manifest.contains("chat-codex = { package = "));
         assert!(manifest.contains("chat-opencode = { package = "));
+        assert!(manifest.contains("chat-agy = { package = \"dar-chat-agy\", version = "));
+        assert!(main.contains("chat_agy::ChatAgyExtension"));
     }
 
     #[test]
