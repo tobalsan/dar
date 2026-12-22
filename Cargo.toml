@@ -29,6 +29,7 @@ members = [
     "extensions/frontend-log",
     "extensions/mcp",
     "extensions/orchestrator",
+    "extensions/runner-agy",
     "extensions/runner-cli",
     "extensions/runner-codex",
     "extensions/runner-fake",

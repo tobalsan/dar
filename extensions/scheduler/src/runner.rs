@@ -1012,7 +1012,7 @@ mod tests {
     fn finished_protocol_events_and_plain_cli_fake_lines_are_persisted() {
         let root = tempfile::tempdir().unwrap();
         let history = crate::history::History::open(root.path(), 3).unwrap();
-        for runner in ["pi", "codex", "opencode", "cli", "fake"] {
+        for runner in ["pi", "codex", "opencode", "agy", "cli", "fake"] {
             let recorder = history.start(runner, Some(runner), None, "agent").unwrap();
             let store = CaptureStore {
                 recorder: Some(recorder.clone()),

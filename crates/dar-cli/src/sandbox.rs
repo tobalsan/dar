@@ -992,6 +992,8 @@ mod tests {
         assert!(check_runner("pi").is_ok());
         let err = check_runner("codex").unwrap_err().to_string();
         assert!(err.contains("not supported in sandbox mode"), "{err}");
+        let err = check_runner("agy").unwrap_err().to_string();
+        assert!(err.contains("not supported in sandbox mode"), "{err}");
         let temp = agent("id: a\nname: A\nrunner:\n  use: codex\n");
         assert!(scaffold(temp.path()).is_err());
         assert!(!temp.path().join("Dockerfile").exists());

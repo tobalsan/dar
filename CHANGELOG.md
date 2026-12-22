@@ -9,6 +9,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+- Added the `agy` runner (`runner.use: agy`), which runs agents on the Antigravity CLI through `agy acp`. It needs an installed `agy` with its own login, or `GEMINI_API_KEY` in the environment of the `dar` process. It supports `runner.model`, `runner.thinking` (`low`, `medium`, `high`, `xhigh`), host tools, and scheduler jobs. Sandboxed agents and interactive chat do not support it.
 - Finished orchestrator runs now stop detached processes that retain their attempt's `DAR_RUN_MARKER` on macOS and Linux. `dar-cap-runner` adds `RunnerHandle::on_exit` for registering an exit hook.
 
 - Fixed Codex runner and chat startup with Codex CLI 0.178.0 by dropping the rejected `sandbox_permissions` override. Thread and turn sandbox policies are unchanged.

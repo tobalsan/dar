@@ -121,7 +121,7 @@ pub struct CreateArgs {
     /// Runner to use (default: pi).
     #[arg(long)]
     pub runner: Option<String>,
-    /// Provider forwarded to the runner (ignored when runner is codex).
+    /// Provider forwarded to the runner (ignored when runner is codex or agy).
     #[arg(long)]
     pub provider: Option<String>,
     /// Model forwarded to the runner (default: the runner's own default).

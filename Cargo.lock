@@ -769,6 +769,7 @@ dependencies = [
  "dar-host-api",
  "dar-mcp",
  "dar-orchestrator",
+ "dar-runner-agy",
  "dar-runner-cli",
  "dar-runner-codex",
  "dar-runner-fake",
@@ -1017,6 +1018,21 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "dar-runner-agy"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dar-cap-runner",
+ "dar-host-api",
+ "dar-runner-core",
+ "nix 0.29.0",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

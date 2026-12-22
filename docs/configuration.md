@@ -17,7 +17,7 @@ name: "My Agent"
 # avatar: assets/avatar.png  # web chat avatar and favicon: emoji ("🦉"), https URL, or image path in the agent folder
 
 runner:
-  use: pi                     # pi | codex | opencode | cli | fake | builtin
+  use: pi                     # pi | codex | opencode | agy | cli | fake | builtin
   command: pi                 # executable; defaults to runner kind's canonical command
   # model: gpt-5             # passed to runners that accept --model
   # provider: anthropic       # passed to runners that accept a provider flag

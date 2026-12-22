@@ -27,7 +27,7 @@ struct Settings {
     id: String,
     name: String,
     runner: String,
-    /// Written only when `runner != "codex"` and non-empty.
+    /// Written only when `runner` is not `codex` or `agy`, and non-empty.
     provider: Option<String>,
     /// Written only when non-empty (else the runner's own default applies).
     model: Option<String>,
@@ -92,6 +92,11 @@ fn derive_identity(root: &Path) -> (String, String) {
     (id, name)
 }
 
+/// Runners that sign in with their own account and take no `runner.provider`.
+fn ignores_provider(runner: &str) -> bool {
+    matches!(runner, "codex" | "agy")
+}
+
 /// Apply flags, prompts (only on a TTY), and defaults to produce final settings.
 fn resolve_settings(args: &CreateArgs, default_id: &str, default_name: &str) -> Result<Settings> {
     let default_runner = args.runner.clone().unwrap_or_else(|| "pi".to_string());
@@ -100,7 +105,7 @@ fn resolve_settings(args: &CreateArgs, default_id: &str, default_name: &str) -> 
         let id = prompt("id", default_id)?;
         let name = prompt("name", default_name)?;
         let runner = prompt("runner", &default_runner)?;
-        let provider = if runner == "codex" {
+        let provider = if ignores_provider(&runner) {
             None
         } else {
             non_empty(&prompt("provider", args.provider.as_deref().unwrap_or(""))?)
@@ -131,7 +136,7 @@ fn resolve_settings(args: &CreateArgs, default_id: &str, default_name: &str) -> 
     }
 
     // Non-interactive: flags, then defaults. No prompts, no errors.
-    let provider = if default_runner == "codex" {
+    let provider = if ignores_provider(&default_runner) {
         None
     } else {
         args.provider.as_deref().and_then(non_empty)
@@ -158,7 +163,7 @@ fn render_agent_yaml(s: &Settings) -> String {
     out.push_str(&format!("name: {}\n", yaml_scalar(&s.name)));
     out.push_str("\nrunner:\n");
     out.push_str(&format!("  use: {}\n", yaml_scalar(&s.runner)));
-    if s.runner != "codex" {
+    if !ignores_provider(&s.runner) {
         if let Some(provider) = &s.provider {
             out.push_str(&format!("  provider: {}\n", yaml_scalar(provider)));
         }
@@ -386,6 +391,13 @@ mod tests {
     fn render_drops_provider_for_codex() {
         let yaml = render_agent_yaml(&settings("codex", Some("openai"), None, false));
         assert!(yaml.contains("  use: codex\n"));
+        assert!(!yaml.contains("provider:"));
+    }
+
+    #[test]
+    fn render_drops_provider_for_agy() {
+        let yaml = render_agent_yaml(&settings("agy", Some("google"), None, false));
+        assert!(yaml.contains("  use: agy\n"));
         assert!(!yaml.contains("provider:"));
     }
 
