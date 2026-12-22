@@ -681,6 +681,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dar-chat-agy"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "dar-cap-chat",
+ "dar-extension-sdk",
+ "dar-host-api",
+ "dar-runner-core",
+ "nix 0.29.0",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "dar-chat-codex"
 version = "0.6.0"
 dependencies = [
@@ -759,6 +774,7 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dar-chat-agy",
  "dar-chat-codex",
  "dar-chat-opencode",
  "dar-chat-pi",

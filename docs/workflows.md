@@ -143,8 +143,8 @@ Everything still lives under the agent folder:
 A non-default `--workflow` process skips **agent-singleton extensions** — the
 scheduler, and any future extension that connects the agent to an external
 surface at most once (e.g. a Telegram/IRC bridge). Chat backends (`chat-pi`,
-`chat-codex`, `chat-opencode`) are not singletons: the TUI Chat tab works
-normally in every `--workflow` process.
+`chat-codex`, `chat-opencode`, `chat-agy`) are not singletons: the TUI Chat tab
+works normally in every `--workflow` process.
 
 `dar dash` tracks one live presence entry per agent **+ workflow**, so
 concurrent `dar run --workflow` processes for the same agent both show up

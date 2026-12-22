@@ -20,6 +20,7 @@ members = [
     "crates/extension-sdk",
     "crates/system-files",
     "crates/tool-shim",
+    "extensions/chat-agy",
     "extensions/chat-opencode",
     "extensions/chat-pi",
     "extensions/chat-codex",

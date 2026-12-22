@@ -2,6 +2,8 @@
 
 dar has two operator chat surfaces — a terminal UI and a web chat — that share one live session.
 
+An agent with `runner.use: agy` chats through `agy acp` on both surfaces.
+
 ## Silent replies (`NO_REPLY`)
 
 An agent whose entire final reply is `NO_REPLY` (whitespace, `*`/`**`,
@@ -182,7 +184,7 @@ Session routes (all under `/chat`): `GET /sessions` lists sessions,
 ### MCP App views
 
 `artifact_publish` shows published files directly under the tool call with all
-four backends: pi, codex, opencode, and builtin. No `mcp.json` is needed.
+five backends: pi, codex, opencode, agy, and builtin. No `mcp.json` is needed.
 Publish a report instead of running `open`; an optional `title` labels its
 frame, otherwise the filename is used. HTML renders with styles and scripts,
 Markdown as sanitized formatted text with Mermaid diagrams, PDFs as pages,
@@ -237,10 +239,11 @@ supported: relative assets, editing, and version selection are not included.
 HTML, Markdown, and SVG tabs also have opaque origins; browser tabs do not grant
 reports fetch, XHR, or WebSocket access. Artifact views cannot post chat messages
 or update model context. Open requests and refused calls are audited.
-Slack and WhatsApp still upload files; other surfaces keep text.
+Slack and WhatsApp still upload files; other surfaces keep text. With agy, they
+get no file, because agy drops resource links.
 
 **Web previews.** `web_preview {url, title?}` shows a live web page inline and in
-the side panel with pi, codex, opencode, and builtin. No `mcp.json` is needed.
+the side panel with pi, codex, opencode, agy, and builtin. No `mcp.json` is needed.
 Use it for a local dev server or a public HTTPS page. The header shows the title
 or host, **Open in browser**, and **Expand**. Above the page, the URL, **Reload**,
 and **Open** remain available even if the browser blocks the frame. Forms and
