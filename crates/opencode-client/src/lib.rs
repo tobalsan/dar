@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use reqwest::{Client, Method, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 
 /// Basic auth user OpenCode pairs with `OPENCODE_PASSWORD`.
 const USER: &str = "opencode";
@@ -25,6 +25,9 @@ pub struct OpenCodeServer {
     base_url: String,
     password: String,
     child: Child,
+    /// Held open for the life of the handle: `--stdio` ends the server on EOF.
+    /// Kept outside `child`, because `Child::wait` closes its own stdin.
+    _stdin: Option<ChildStdin>,
 }
 
 impl std::fmt::Debug for OpenCodeServer {
@@ -163,20 +166,25 @@ impl OpenCodeServer {
         runner_core::scrub_loaded_env(&mut cmd);
         cmd.args(args)
             .current_dir(cwd)
-            .stdin(Stdio::null())
+            // With `--stdio`, OpenCode drops the password from its environment,
+            // so tool processes do not get it. It also ends with its owner.
+            .arg("--stdio")
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         cmd.envs(env);
         cmd.env("OPENCODE_PASSWORD", &password);
         runner_core::setup_process_group(&mut cmd);
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .context("spawning opencode serve")
             .map_err(SpawnOnceError::Other)?;
+        let stdin = child.stdin.take();
         let mut server = Self {
             base_url,
             password,
             child,
+            _stdin: stdin,
         };
         let client = server.client();
         let health = client.wait_for_health(Duration::from_secs(20));
@@ -765,14 +773,17 @@ JSON"#,
     /// An OpenCode 2.x server: Basic auth with the password from the
     /// environment, HTML for unknown routes, exit 143 on SIGTERM.
     const CLEAN_SERVER: &str = r#"PORT=""
+STDIO=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --port) shift; PORT="$1" ;;
+    --stdio) STDIO=1 ;;
   esac
   shift
 done
-exec python3 - "$PORT" <<'PY'
-import base64, json, os, signal, sys
+exec 3<&0
+exec python3 - "$PORT" "$STDIO" <<'PY'
+import base64, json, os, signal, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
@@ -794,6 +805,14 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, "application/json", json.dumps({"version": "2.5.1"}).encode())
         self._send(200, "text/html", b"<html></html>")
 
+# `--stdio`: the server ends when its owner closes the pipe.
+def owner():
+    while os.read(3, 4096):
+        pass
+    os._exit(0)
+
+if sys.argv[2]:
+    threading.Thread(target=owner, daemon=True).start()
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY"#;
 
@@ -810,6 +829,28 @@ PY"#;
             .unwrap();
         let status = server.kill_and_wait(Duration::from_secs(2)).await.unwrap();
         assert_eq!(status.code(), Some(143));
+    }
+
+    #[tokio::test]
+    async fn server_ends_when_its_owner_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_script(dir.path(), CLEAN_SERVER);
+        let server = OpenCodeServer::spawn(script.as_os_str(), serve_args(), [], dir.path())
+            .await
+            .unwrap();
+        let client = server.client();
+        drop(server);
+        for _ in 0..50 {
+            if client
+                .wait_for_health(Duration::from_millis(500))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("opencode serve outlived its owner");
     }
 
     #[tokio::test]

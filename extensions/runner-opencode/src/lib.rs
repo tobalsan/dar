@@ -117,7 +117,7 @@ async fn spawn_opencode(p: SpawnParams<'_>) -> Result<RunnerHandle> {
             "command": command.to_string_lossy(),
             "args": args.iter().map(|a| {
                 if a == "0" { "<ephemeral>".to_string() } else { a.to_string_lossy().to_string() }
-            }).collect::<Vec<_>>(),
+            }).chain(["--stdio".to_string()]).collect::<Vec<_>>(),
             "base_url": server.base_url(),
             "session_dir": session_dir.display().to_string(),
         }),

@@ -28,7 +28,8 @@ XDG dirs + config).
   existing session folders. If the export fails or is empty, DAR logs one line
   and keeps the credentials of the session folder.
 - **Server.** DAR starts `opencode serve` on a local port with a random password
-  for each start.
+  for each start. The tools of the agent do not get this password. The server
+  stops when `dar` exits.
 - **Host tools.** They are direct tools named `dar_<tool>`.
 - **Permissions.** DAR allows all of them, so a headless run does not stop.
 - **Failures.** A turn that the provider rejects ends the run as failed.
