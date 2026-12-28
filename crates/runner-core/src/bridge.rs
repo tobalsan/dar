@@ -168,58 +168,36 @@ pub fn codex_mcp_bridge_args(bridge: &HostToolBridge) -> Vec<OsString> {
 // opencode (mcp.<name> block)
 // ---------------------------------------------------------------------------
 
-/// Build the `mcp.dar` block pointing at the host MCP bridge. opencode
-/// spawns a `type: "local"` server as `command[0] command[1..]` over stdio; the
-/// host-registered tools surface namespaced `dar_<tool>` and their results
-/// return over SSE in the same session.
+/// Build the `mcp` block pointing at the host MCP bridge. opencode spawns a
+/// `type: "local"` server as `command[0] command[1..]` over stdio. With
+/// `codemode` off, the host tools are direct tools named `dar_<tool>`.
 pub fn opencode_mcp_block(bridge: &HostToolBridge) -> Value {
     let mut command = Vec::with_capacity(1 + bridge.args.len());
     command.push(Value::String(bridge.command.clone()));
     command.extend(bridge.args.iter().map(|a| Value::String(a.clone())));
     json!({
-        BRIDGE_SERVER_NAME: {
-            "type": "local",
-            "command": command,
-            "enabled": true,
+        "servers": {
+            BRIDGE_SERVER_NAME: {
+                "type": "local",
+                "command": command,
+                "codemode": false,
+            }
         }
     })
 }
 
-/// The full opencode config document shared by the issue-worker runner and the
-/// TUI chat backend, so both spawn a byte-for-byte identical opencode child:
-/// the `$schema`, the ~17-key permission allow-list, the optional `model`, and
-/// the optional `mcp.dar` host-bridge block. The per-extension XDG /
-/// `OPENCODE_CONFIG*` env assembly stays in each extension.
+/// The opencode 2.x config document shared by the issue-worker runner and the
+/// chat backend: the allow-all rule, the optional `model`, and the optional
+/// host-bridge `mcp` block. The per-extension XDG / `OPENCODE_CONFIG*` env
+/// assembly stays in each extension.
 pub fn opencode_config(model: Option<&str>, bridge: Option<&HostToolBridge>) -> Value {
     let mut config = json!({
         "$schema": "https://opencode.ai/config.json",
-        "permission": {
-            "*": "allow",
-            "bash": "allow",
-            "doom_loop": "allow",
-            "edit": "allow",
-            "external_directory": "allow",
-            "glob": "allow",
-            "grep": "allow",
-            "list": "allow",
-            "lsp": "allow",
-            "question": "allow",
-            "read": "allow",
-            "skill": "allow",
-            "task": "allow",
-            "todowrite": "allow",
-            "todoread": "allow",
-            "webfetch": "allow",
-            "websearch": "allow",
-            "write": "allow",
-        },
+        "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }],
     });
     if let Some(model) = model {
         config["model"] = Value::String(model.to_string());
     }
-    // Wire the host MCP bridge so the opencode agent calls the same registry
-    // tools an issue worker does; tools surface namespaced `dar_<tool>`
-    // and results return over SSE in the same session.
     if let Some(bridge) = bridge {
         config["mcp"] = opencode_mcp_block(bridge);
     }
@@ -403,63 +381,35 @@ mod tests {
     }
 
     #[test]
-    fn opencode_mcp_block_folds_command_and_args() {
-        let block = opencode_mcp_block(&bridge());
-        let server = &block[BRIDGE_SERVER_NAME];
-        assert_eq!(server["type"], "local");
-        assert_eq!(server["enabled"], true);
+    fn opencode_config_is_the_2x_shape() {
+        let config = opencode_config(Some("acme/m1"), Some(&bridge()));
+        let b = bridge();
+        let mut command = vec![b.command.clone()];
+        command.extend(b.args.clone());
         assert_eq!(
-            server["command"],
-            json!(["/opt/dar", "__mcp-bridge", "--dir", "/tmp/agent"])
+            config,
+            serde_json::json!({
+                "$schema": "https://opencode.ai/config.json",
+                "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }],
+                "model": "acme/m1",
+                "mcp": { "servers": { "dar": {
+                    "type": "local", "command": command, "codemode": false
+                } } },
+            })
         );
+        let bare = opencode_config(None, None);
+        assert!(bare.get("model").is_none());
+        assert!(bare.get("mcp").is_none());
     }
 
     #[test]
-    fn opencode_config_allows_permissions_and_uses_model_when_set() {
-        let config = opencode_config(Some("anthropic/claude-sonnet"), None);
-        assert_eq!(config["permission"]["*"], "allow");
-        assert_eq!(config["permission"]["bash"], "allow");
-        assert_eq!(config["permission"]["external_directory"], "allow");
-        assert_eq!(config["permission"]["edit"], "allow");
-        assert_eq!(config["permission"]["question"], "allow");
-        assert_eq!(config["permission"]["webfetch"], "allow");
-        assert_eq!(config["model"], "anthropic/claude-sonnet");
-        assert!(opencode_config(None, None).get("model").is_none());
-    }
-
-    #[test]
-    fn opencode_config_has_no_mcp_block_without_bridge() {
-        assert!(opencode_config(Some("anthropic/claude-sonnet"), None)
-            .get("mcp")
-            .is_none());
-    }
-
-    #[test]
-    fn opencode_config_writes_dar_mcp_block_when_bridge_present() {
-        let config = opencode_config(Some("anthropic/claude-sonnet"), Some(&bridge()));
-        let server = &config["mcp"][BRIDGE_SERVER_NAME];
-        assert_eq!(server["type"], "local");
-        assert_eq!(server["enabled"], true);
-        assert_eq!(
-            server["command"],
-            json!(["/opt/dar", "__mcp-bridge", "--dir", "/tmp/agent"])
-        );
-        assert_eq!(config["permission"]["*"], "allow");
-    }
-
-    #[test]
-    fn write_opencode_config_persists_mcp_block_to_disk() {
+    fn write_opencode_config_persists_the_document() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("config")).unwrap();
-        write_opencode_config(dir.path(), Some("anthropic/claude-sonnet"), Some(&bridge()))
-            .unwrap();
+        write_opencode_config(dir.path(), Some("acme/m1"), Some(&bridge())).unwrap();
         let written = std::fs::read_to_string(dir.path().join("config/opencode.json")).unwrap();
-        let config: Value = serde_json::from_str(&written).unwrap();
-        assert_eq!(
-            config["mcp"][BRIDGE_SERVER_NAME]["command"],
-            json!(["/opt/dar", "__mcp-bridge", "--dir", "/tmp/agent"])
-        );
-        assert_eq!(config["permission"]["*"], "allow");
+        let config: serde_json::Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(config["mcp"]["servers"]["dar"]["codemode"], false);
     }
 
     #[test]

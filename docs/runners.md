@@ -15,7 +15,23 @@ The runner backend spawns the child process that does the actual work for an iss
 All runners spawn in their own process group so SIGTERM reaches the whole
 subprocess tree. `pi` persists per-issue session dirs under
 `pi-sessions/ISSUE-N/`; `opencode` under `opencode-sessions/ISSUE-N/` (isolated
-XDG dirs + config, with host opencode credentials copied in).
+XDG dirs + config).
+
+## OpenCode runner
+
+`runner.use: opencode` needs OpenCode 2.x. The tested version is 2.5.1. OpenCode
+1.x does not work, and `dar doctor` rejects it.
+
+- **Login.** Log in on the host with `opencode auth login`. At each start, DAR
+  runs `opencode auth export` and puts those credentials into the server of the
+  issue or chat session, in place of the ones it has. A new login thus reaches
+  existing session folders. If the export fails or is empty, DAR logs one line
+  and keeps the credentials of the session folder.
+- **Server.** DAR starts `opencode serve` on a local port with a random password
+  for each start.
+- **Host tools.** They are direct tools named `dar_<tool>`.
+- **Permissions.** DAR allows all of them, so a headless run does not stop.
+- **Failures.** A turn that the provider rejects ends the run as failed.
 
 ## Process cleanup
 
@@ -95,10 +111,16 @@ runner default applies.
 | `pi` | `--thinking <level>` | `none` (mapped to pi's `off`), `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `codex` | `-c model_reasoning_effort=<level>` | `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `agy` | `session/set_config_option` `thought_level` | `low`, `medium`, `high`, `xhigh` |
-| `opencode` | ignored (`reasoningEffort` mapping deferred under ALG-226) | — |
+| `opencode` | `variant` of the session model | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, as far as the model has them |
 | `cli` / `fake` / `builtin` | ignored | — |
 
 > **Breaking change:** the previous WORKFLOW.md `agent.thinking` semantics — a
 > pi token-budget string like `"8000"` — have been removed. Only level words are
-> accepted; a numeric value is a validation error. The OpenCode runner mapping
-> (`reasoningEffort`) is a follow-up tracked under ALG-226.
+> accepted; a numeric value is a validation error.
+
+With `opencode`, the levels that work depend on the model. DAR checks the level
+against the canonical scale only. OpenCode rejects a level that the model does
+not have, and the run fails with its message, for example
+`Variant unavailable for <model>: xhigh`. A level also needs `runner.model` in
+the `provider/model` form. The level applies to runner and scheduler runs, not
+to chat.

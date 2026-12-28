@@ -13,11 +13,11 @@
 //! | `pi`               | `--thinking <level>`               | none (→ pi's `off`), minimal, low, medium, high, xhigh |
 //! | `codex`            | `-c model_reasoning_effort=<level>`| minimal, low, medium, high, xhigh             |
 //! | `agy`              | ACP `thought_level`                | low, medium, high, xhigh                      |
-//! | `opencode`         | reasoningEffort (deferred, ALG-226)| —                                             |
+//! | `opencode`         | session model `variant`            | none, minimal, low, medium, high, xhigh       |
 //! | `cli` / `fake`     | ignored                            | —                                             |
 //!
-//! `opencode` mapping is intentionally deferred until the native OpenCode
-//! runner lands (ALG-226); until then it is treated as an "ignore" runner.
+//! The levels a model has depend on the model, so `opencode` is checked against
+//! the canonical scale only; OpenCode itself rejects a level the model lacks.
 
 /// The canonical level scale, in ascending order.
 const CANONICAL: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
@@ -38,7 +38,7 @@ fn allowed_levels(runner_kind: &str) -> Option<&'static [&'static str]> {
         "pi" | "" => Some(&PI_LEVELS),
         "codex" => Some(&CODEX_LEVELS),
         "agy" => Some(&AGY_LEVELS),
-        // `opencode` mapping deferred until ALG-226 lands; treat as ignore for now.
+        "opencode" => Some(&CANONICAL),
         _ => None,
     }
 }
@@ -145,6 +145,20 @@ mod tests {
             assert!(msg.contains("agy"), "{msg}");
             assert!(msg.contains("low, medium, high, xhigh"), "{msg}");
         }
+    }
+
+    #[test]
+    fn opencode_accepts_the_canonical_scale_and_rejects_other_words() {
+        for level in ["none", "minimal", "low", "medium", "high", "xhigh"] {
+            assert!(validate_thinking_for_runner("opencode", Some(level)).is_ok());
+        }
+        let err = validate_thinking_for_runner("opencode", Some("max")).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("opencode"), "{msg}");
+        assert!(
+            msg.contains("none, minimal, low, medium, high, xhigh"),
+            "{msg}"
+        );
     }
 
     #[test]

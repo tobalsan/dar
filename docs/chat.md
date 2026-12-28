@@ -240,7 +240,8 @@ HTML, Markdown, and SVG tabs also have opaque origins; browser tabs do not grant
 reports fetch, XHR, or WebSocket access. Artifact views cannot post chat messages
 or update model context. Open requests and refused calls are audited.
 Slack and WhatsApp still upload files; other surfaces keep text. With agy, they
-get no file, because agy drops resource links.
+get no file, because agy drops resource links. An `opencode` chat has the same
+limit: OpenCode turns the resource link into text.
 
 **Web previews.** `web_preview {url, title?}` shows a live web page inline and in
 the side panel with pi, codex, opencode, agy, and builtin. No `mcp.json` is needed.

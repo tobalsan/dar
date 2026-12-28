@@ -972,6 +972,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -1545,6 +1546,7 @@ dependencies = [
  "dar-chat-pi",
  "dar-host-api",
  "dar-opencode-client",
+ "dar-runner-core",
  "dar-tool-registry",
  "serde",
  "serde_json",
