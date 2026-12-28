@@ -160,7 +160,7 @@ struct RunnerSection {
     model: Option<String>,
     #[serde(default)]
     provider: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "effort")]
     thinking: Option<String>,
     #[serde(default)]
     max_run_timeout_ms: u64,
@@ -446,6 +446,19 @@ mod tests {
         assert_eq!(provider, None);
         assert_eq!(thinking, None);
         assert_eq!(timeout, DEFAULT_MAX_RUN_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn reads_the_effort_alias_from_agent_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("agent.yaml"),
+            "id: a\nname: A\nrunner:\n  use: opencode\n  model: acme/m1\n  effort: high\n",
+        )
+        .unwrap();
+        let (_kind, _command, _model, _provider, thinking, _timeout) =
+            read_runner_config(dir.path());
+        assert_eq!(thinking.as_deref(), Some("high"));
     }
 
     #[test]

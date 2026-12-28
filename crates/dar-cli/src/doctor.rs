@@ -281,11 +281,21 @@ fn check_opencode(command: &str) -> anyhow::Result<String> {
         anyhow::bail!("`{command} --version` exited with {}", output.status);
     }
     let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if opencode_major(&version).is_some_and(|major| major < 2) {
+        anyhow::bail!("`{command}` is {version}, but DAR needs OpenCode 2.x; upgrade OpenCode");
+    }
     Ok(if version.is_empty() {
         format!("opencode CLI available ({command})")
     } else {
         format!("opencode CLI available ({command} {version})")
     })
+}
+
+/// Major version of `opencode v2.5.1` or `2.5.1`; `None` when unreadable.
+fn opencode_major(version: &str) -> Option<u32> {
+    let number = version.split_whitespace().last()?;
+    let number = number.strip_prefix('v').unwrap_or(number);
+    number.split_once('.')?.0.parse().ok()
 }
 
 fn check_toolchain(root: &Path) -> anyhow::Result<String> {
@@ -464,6 +474,24 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let msg = check_opencode(script.to_str().unwrap()).unwrap();
         assert!(msg.contains("9.9.9"), "{msg}");
+    }
+
+    #[test]
+    fn opencode_check_needs_major_version_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("opencode");
+        for (printed, accepted) in [
+            ("opencode v2.5.1", true),
+            ("2.5.1", true),
+            ("opencode v1.18.3", false),
+            ("1.18.3", false),
+            ("development build", true),
+        ] {
+            std::fs::write(&script, format!("#!/bin/sh\necho {printed}\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let result = check_opencode(script.to_str().unwrap());
+            assert_eq!(result.is_ok(), accepted, "{printed}: {result:?}");
+        }
     }
 
     #[test]

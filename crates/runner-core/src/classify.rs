@@ -278,116 +278,54 @@ fn classify_tool_execution_end(v: &serde_json::Value) -> ProtocolLine {
     }
 }
 
-/// Classify an opencode SSE event payload (the UNWRAPPED value returned by the
-/// runner's `event_payload`, shaped `{id, type, properties:{sessionID, part}}`).
+/// Classify an opencode 2.x event into its dashboard row. `data` is the event
+/// payload and `tool_name` the tool of a `session.tool.*` event.
 ///
-/// Returns:
-/// - `Some(pl)` with `row_type: ""` for anything the dashboard should hide
-///   (streaming text/reasoning still in flight, pending/running tools, lifecycle
-///   `step-*` events, and any non-`message.part.updated` event such as
-///   `session.idle` / permission churn). The caller still pushes these to the
-///   live log as a liveness signal but skips the store insert.
-/// - `Some(pl)` with a real `row_type` for a finalized part that should render
-///   as a card (`assistant`, `thinking`, `tool_call`, `error`). The matching
-///   `tool_output` row for a completed tool is emitted separately by the caller.
-/// - `None` is never returned: an unrecognized payload collapses to hidden so a
-///   raw JSON dump never reaches the dashboard.
-pub fn classify_opencode_event(payload: &serde_json::Value) -> Option<ProtocolLine> {
-    let inner_type = payload.get("type").and_then(serde_json::Value::as_str);
-    if inner_type != Some("message.part.updated") {
-        return Some(hidden());
+/// `None` for everything that is only liveness and live log: streaming deltas
+/// and lifecycle events.
+pub fn classify_opencode_event(
+    kind: &str,
+    data: &serde_json::Value,
+    tool_name: Option<&str>,
+) -> Option<ProtocolLine> {
+    let text_of = |pointer: &str| {
+        data.pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+    };
+    let row = |row_type, text: &str, detail: String| {
+        Some(ProtocolLine {
+            row_type,
+            text: strip_ansi(text),
+            detail,
+        })
+    };
+    match kind {
+        "session.text.ended" => row("assistant", text_of("/text"), String::new()),
+        "session.reasoning.ended" => row("thinking", text_of("/text"), String::new()),
+        "session.tool.called" => row(
+            "tool_call",
+            tool_name.unwrap_or("tool"),
+            data.get("input")
+                .map(serde_json::Value::to_string)
+                .unwrap_or_default(),
+        ),
+        "session.tool.success" => {
+            let output = data
+                .get("content")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("text").and_then(serde_json::Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n");
+            row("tool_output", &output, String::new())
+        }
+        "session.tool.failed" | "session.execution.failed" => {
+            row("error", text_of("/error/message"), String::new())
+        }
+        _ => None,
     }
-    let Some(part) = payload
-        .get("properties")
-        .and_then(|p| p.get("part"))
-        .and_then(serde_json::Value::as_object)
-    else {
-        return Some(hidden());
-    };
-    let part_type = part
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let pl = match part_type {
-        "text" => {
-            if part_time_ended(part) {
-                let text = part
-                    .get("text")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                ProtocolLine {
-                    row_type: "assistant",
-                    text: strip_ansi(text),
-                    detail: String::new(),
-                }
-            } else {
-                hidden()
-            }
-        }
-        "reasoning" => {
-            if part_time_ended(part) {
-                let text = part
-                    .get("text")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                ProtocolLine {
-                    row_type: "thinking",
-                    text: strip_ansi(text),
-                    detail: String::new(),
-                }
-            } else {
-                hidden()
-            }
-        }
-        "tool" => {
-            let state = part.get("state").and_then(serde_json::Value::as_object);
-            let status = state
-                .and_then(|s| s.get("status"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            match status {
-                "completed" => {
-                    let tool = part
-                        .get("tool")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("tool");
-                    let detail = state
-                        .and_then(|s| s.get("input"))
-                        .map(serde_json::Value::to_string)
-                        .unwrap_or_default();
-                    ProtocolLine {
-                        row_type: "tool_call",
-                        text: strip_ansi(tool),
-                        detail,
-                    }
-                }
-                "error" => {
-                    let msg = state
-                        .and_then(|s| s.get("output").and_then(serde_json::Value::as_str))
-                        .or_else(|| {
-                            state.and_then(|s| s.get("error").and_then(serde_json::Value::as_str))
-                        })
-                        .unwrap_or("error");
-                    ProtocolLine {
-                        row_type: "error",
-                        text: strip_ansi(msg),
-                        detail: String::new(),
-                    }
-                }
-                _ => hidden(),
-            }
-        }
-        _ => hidden(),
-    };
-    Some(pl)
-}
-
-/// Whether an opencode part has a non-null `time.end`, marking it as finalized
-/// (text/reasoning stream `time.end` only once the part is complete).
-fn part_time_ended(part: &serde_json::Map<String, serde_json::Value>) -> bool {
-    part.get("time")
-        .and_then(|t| t.get("end"))
-        .is_some_and(|e| !e.is_null())
 }
 
 fn role_of(v: &serde_json::Value) -> Option<String> {
@@ -1165,73 +1103,79 @@ mod tests {
 
     // -----------------------------------------------------------------
     // opencode SSE protocol events
-    // -----------------------------------------------------------------
+    // opencode 2.x events
+    // -----------------------------------------------------------------------
 
-    fn oc_pl(json: &str) -> ProtocolLine {
-        let payload: serde_json::Value = serde_json::from_str(json).unwrap();
-        classify_opencode_event(&payload).unwrap()
+    fn oc(
+        kind: &str,
+        data: serde_json::Value,
+        tool: Option<&str>,
+    ) -> Option<(&'static str, String, String)> {
+        classify_opencode_event(kind, &data, tool).map(|pl| (pl.row_type, pl.text, pl.detail))
     }
 
     #[test]
-    fn opencode_text_streaming_no_end_is_hidden() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"text","text":"par","time":{"start":1}}}}"#;
-        assert_eq!(oc_pl(line).row_type, "");
+    fn opencode_ended_text_and_reasoning_are_rows() {
+        let data = serde_json::json!({"sessionID": "s1", "text": "all done"});
+        assert_eq!(
+            oc("session.text.ended", data.clone(), None),
+            Some(("assistant", "all done".into(), String::new()))
+        );
+        assert_eq!(
+            oc("session.reasoning.ended", data, None),
+            Some(("thinking", "all done".into(), String::new()))
+        );
     }
 
     #[test]
-    fn opencode_text_final_is_assistant() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"text","text":"all done","time":{"start":1,"end":2}}}}"#;
-        let pl = oc_pl(line);
-        assert_eq!(pl.row_type, "assistant");
-        assert_eq!(pl.text, "all done");
+    fn opencode_tool_call_output_and_errors_are_rows() {
+        assert_eq!(
+            oc(
+                "session.tool.called",
+                serde_json::json!({"id": "c1", "input": {"command": "ls"}}),
+                Some("shell")
+            ),
+            Some(("tool_call", "shell".into(), r#"{"command":"ls"}"#.into()))
+        );
+        assert_eq!(
+            oc(
+                "session.tool.success",
+                serde_json::json!({"id": "c1", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}),
+                Some("shell")
+            ),
+            Some(("tool_output", "a\nb".into(), String::new()))
+        );
+        for kind in ["session.tool.failed", "session.execution.failed"] {
+            assert_eq!(
+                oc(
+                    kind,
+                    serde_json::json!({"error": {"message": "boom"}}),
+                    None
+                ),
+                Some(("error", "boom".into(), String::new())),
+                "{kind}"
+            );
+        }
     }
 
     #[test]
-    fn opencode_reasoning_final_is_thinking() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"reasoning","text":"let me think","time":{"start":1,"end":2}}}}"#;
-        let pl = oc_pl(line);
-        assert_eq!(pl.row_type, "thinking");
-        assert_eq!(pl.text, "let me think");
-    }
-
-    #[test]
-    fn opencode_tool_running_is_hidden() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"tool","tool":"bash","state":{"status":"running"}}}}"#;
-        assert_eq!(oc_pl(line).row_type, "");
-    }
-
-    #[test]
-    fn opencode_tool_completed_is_tool_call_with_input_detail() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"},"output":"file1"}}}}"#;
-        let pl = oc_pl(line);
-        assert_eq!(pl.row_type, "tool_call");
-        assert_eq!(pl.text, "bash");
-        assert!(pl.detail.contains("ls"), "detail={}", pl.detail);
-    }
-
-    #[test]
-    fn opencode_tool_error_is_error_row() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"tool","tool":"bash","state":{"status":"error","output":"boom"}}}}"#;
-        let pl = oc_pl(line);
-        assert_eq!(pl.row_type, "error");
-        assert_eq!(pl.text, "boom");
-    }
-
-    #[test]
-    fn opencode_step_start_is_hidden() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"step-start"}}}"#;
-        assert_eq!(oc_pl(line).row_type, "");
-    }
-
-    #[test]
-    fn opencode_unknown_inner_part_type_is_hidden() {
-        let line = r#"{"type":"message.part.updated","properties":{"sessionID":"s1","part":{"id":"p1","type":"future_part"}}}"#;
-        assert_eq!(oc_pl(line).row_type, "");
-    }
-
-    #[test]
-    fn opencode_non_message_part_updated_event_is_hidden() {
-        let line = r#"{"id":"e1","type":"session.idle","properties":{"sessionID":"s1"}}"#;
-        assert_eq!(oc_pl(line).row_type, "");
+    fn opencode_deltas_and_lifecycle_events_are_not_rows() {
+        for kind in [
+            "session.text.delta",
+            "session.reasoning.delta",
+            "session.tool.input.started",
+            "session.execution.succeeded",
+            "server.connected",
+        ] {
+            assert_eq!(
+                oc(
+                    kind,
+                    serde_json::json!({"delta": "par", "text": "par"}),
+                    None
+                ),
+                None,
+                "{kind}"
+            );
+        }
     }
 }

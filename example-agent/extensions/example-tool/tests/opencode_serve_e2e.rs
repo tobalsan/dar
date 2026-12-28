@@ -1,16 +1,15 @@
 //! End-to-end integration test for the `opencode serve` + host MCP bridge path.
 //!
-//! Drives a real `opencode serve` child (the exact HTTP/SSE protocol
+//! Drives a real OpenCode 2.x `opencode serve` child (the exact HTTP/SSE protocol
 //! `runner-opencode` drives) wired to the host-owned `example-mcp-bridge` via an
-//! `mcp.dar` block in `OPENCODE_CONFIG_CONTENT` — the same
-//! `{ "mcp": { "dar": { "type": "local", "command": [...] } } }` document
-//! the production runner writes. opencode surfaces the host tools namespaced
-//! `dar_<tool>` and routes the call back to the bridge over stdio.
+//! `mcp.servers.dar` block in `OPENCODE_CONFIG_CONTENT`, the same document the
+//! production runner writes. With `codemode` off, opencode surfaces the host
+//! tools as direct tools named `dar_<tool>`.
 //!
 //! Two paths are exercised, both in the SAME session to prove session survival:
 //!   1. Happy path — ask the agent to call `echo_upper` with valid input and
-//!      assert the in-host result `HELLO FROM SPIKE [via-config]` returns over
-//!      SSE inside the session (the `message.part.updated` tool part completes).
+//!      assert the in-host result `HELLO FROM SPIKE [via-config]` returns in a
+//!      `session.tool.success` event of a direct `dar_echo_upper` call.
 //!   2. Failure path — ask the agent to call `echo_upper` with a malformed
 //!      argument (no `text`). The bridge returns a structured `isError` result
 //!      (NOT a transport fault); the session does not stall and stays usable for
@@ -32,12 +31,11 @@ use std::ffi::OsString;
 use std::process::Command;
 use std::time::Duration;
 
-use opencode_client::{OpenCodeEvent, OpenCodeServer};
-use serde_json::{json, Value};
+use opencode_client::{EventStream, OpenCodeEvent, OpenCodeServer};
 
-/// Matches `runner-opencode`'s `BRIDGE_SERVER_NAME`.
-const BRIDGE_SERVER_NAME: &str = "dar";
 const SUFFIX: &str = " [via-config]";
+/// A model of the host OpenCode Go login.
+const MODEL: &str = "opencode-go/deepseek-v4.1-flash";
 
 fn opencode_available() -> bool {
     std::env::var("DAR_OPENCODE_E2E").as_deref() == Ok("1")
@@ -50,22 +48,13 @@ fn opencode_available() -> bool {
             .unwrap_or(false)
 }
 
-/// The exact `mcp.dar` block `runner-opencode` writes: advertise the host
-/// bridge as a `type: "local"` stdio MCP server whose `command` is the bridge
-/// binary followed by its args. opencode surfaces its tools `dar_<tool>`.
+/// The config document DAR writes, with the bridge as the `dar` MCP server.
 fn config_content(bridge: &str) -> String {
-    json!({
-        "$schema": "https://opencode.ai/config.json",
-        "permission": { "*": "allow" },
-        "mcp": {
-            BRIDGE_SERVER_NAME: {
-                "type": "local",
-                "command": [bridge, "--suffix", SUFFIX],
-                "enabled": true,
-            }
-        },
-    })
-    .to_string()
+    let bridge = cap_runner::HostToolBridge {
+        command: bridge.to_string(),
+        args: vec!["--suffix".to_string(), SUFFIX.to_string()],
+    };
+    runner_core::opencode_config(Some(MODEL), Some(&bridge)).to_string()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -124,9 +113,13 @@ async fn opencode_serve_calls_echo_upper_through_host_bridge_and_survives_failur
         .await
         .expect("spawn opencode serve");
     let client = server.client();
+    client
+        .seed_credentials(std::ffi::OsStr::new("opencode"))
+        .await
+        .expect("seed the host opencode login");
     let mut events = client.events().await.expect("open opencode event stream");
     let session_id = client
-        .create_session("ALG-258-e2e")
+        .create_session("ALG-258-e2e", None)
         .await
         .expect("create session");
 
@@ -137,25 +130,16 @@ async fn opencode_serve_calls_echo_upper_through_host_bridge_and_survives_failur
             &session_id,
             "Call the dar_echo_upper host tool with {\"text\":\"hello from spike\"}. \
              Then reply with exactly the tool's output text and nothing else.",
-            None,
         )
         .await
         .expect("send happy-path prompt");
-
-    let happy = wait_for(
-        &mut events,
-        &session_id,
-        Duration::from_secs(240),
-        |payload| {
-            // The configured in-host result must appear somewhere in the session
-            // stream (tool output part and/or the assistant echo).
-            payload.to_string().contains(&expected)
-        },
-    )
-    .await;
+    let happy = turn(&mut events, &session_id).await;
     assert!(
-        happy,
-        "expected the configured echo_upper result {expected:?} to return in-session over SSE"
+        happy
+            .iter()
+            .any(|event| is_echo(event, "session.tool.success")
+                && event.data.to_string().contains(&expected)),
+        "expected a direct dar_echo_upper call to return {expected:?}"
     );
 
     // ---- Failure path: malformed call -> structured isError, no stall --------
@@ -164,25 +148,18 @@ async fn opencode_serve_calls_echo_upper_through_host_bridge_and_survives_failur
             &session_id,
             "Call the dar_echo_upper host tool with NO arguments at all (an empty \
              object {}). Report back whether the tool returned an error and the error text.",
-            None,
         )
         .await
         .expect("send malformed-call prompt");
-
-    // The bridge surfaces a structured failure (the executor's
-    // \"requires a 'text' string argument\"), classified by opencode as a tool
-    // part in the `error` state — NOT a transport fault. The session reaching
-    // idle again proves it did not stall.
-    let failed_in_session = wait_for_idle_or(
-        &mut events,
-        &session_id,
-        Duration::from_secs(240),
-        |payload| tool_part_errored(payload) || payload.to_string().contains("requires a 'text'"),
-    )
-    .await;
+    // The turn reaching `succeeded` proves the session did not stall.
+    let failed = turn(&mut events, &session_id).await;
     assert!(
-        failed_in_session,
-        "expected the malformed echo_upper call to surface a structured failure in-session"
+        failed
+            .iter()
+            .any(|event| is_echo(event, "session.tool.failed")
+                || (is_echo(event, "session.tool.success")
+                    && event.data.to_string().contains("requires a 'text'"))),
+        "expected the malformed call to surface a structured failure in-session"
     );
 
     // ---- Survival: a follow-up turn still completes normally -----------------
@@ -192,109 +169,51 @@ async fn opencode_serve_calls_echo_upper_through_host_bridge_and_survives_failur
             &session_id,
             "Now call dar_echo_upper with {\"text\":\"still alive\"} and reply with \
              exactly the tool's output text and nothing else.",
-            None,
         )
         .await
         .expect("send survival prompt");
-    let survived = wait_for(
-        &mut events,
-        &session_id,
-        Duration::from_secs(240),
-        |payload| payload.to_string().contains(survive_expected),
-    )
-    .await;
+    let survived = turn(&mut events, &session_id).await;
     assert!(
-        survived,
-        "session stalled after the malformed call: follow-up turn did not produce \
-         {survive_expected:?}"
+        survived
+            .iter()
+            .any(|event| event.data.to_string().contains(survive_expected)),
+        "follow-up turn did not produce {survive_expected:?}"
     );
 
-    server.kill_and_wait(Duration::from_secs(5)).await;
+    server
+        .kill_and_wait(Duration::from_secs(5))
+        .await
+        .expect("stop opencode serve");
 }
 
-/// Drain SSE events until `pred(payload)` holds or the deadline passes.
-async fn wait_for(
-    events: &mut opencode_client::EventStream,
-    _session_id: &str,
-    timeout: Duration,
-    mut pred: impl FnMut(&Value) -> bool,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
-        match tokio::time::timeout(remaining, events.next_event()).await {
-            Ok(Ok(Some(event))) => {
-                if let Some(payload) = event_payload(&event) {
-                    if pred(&payload) {
-                        return true;
-                    }
-                }
+fn is_echo(event: &OpenCodeEvent, kind: &str) -> bool {
+    event.kind == kind && event.tool_name.as_deref() == Some("dar_echo_upper")
+}
+
+/// The events of one turn, up to the session's `execution.succeeded`.
+async fn turn(events: &mut EventStream, session_id: &str) -> Vec<OpenCodeEvent> {
+    let mut seen = Vec::new();
+    let drain = async {
+        loop {
+            let event = events
+                .next_event()
+                .await
+                .expect("event stream")
+                .expect("event stream closed");
+            if event.session_id.as_deref() != Some(session_id) {
+                continue;
             }
-            Ok(Ok(None)) | Ok(Err(_)) | Err(_) => return false,
-        }
-    }
-}
-
-/// Like `wait_for`, but also returns true once the session reaches `idle`
-/// AFTER `pred` has matched at least once — proving the failure surfaced AND
-/// the turn completed without stalling.
-async fn wait_for_idle_or(
-    events: &mut opencode_client::EventStream,
-    session_id: &str,
-    timeout: Duration,
-    mut pred: impl FnMut(&Value) -> bool,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut matched = false;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return matched;
-        }
-        match tokio::time::timeout(remaining, events.next_event()).await {
-            Ok(Ok(Some(event))) => {
-                if let Some(payload) = event_payload(&event) {
-                    if pred(&payload) {
-                        matched = true;
-                    }
-                    if matched && is_session_idle(&payload, session_id) {
-                        return true;
-                    }
+            match event.kind.as_str() {
+                "session.execution.succeeded" => return,
+                "session.execution.failed" | "session.execution.interrupted" => {
+                    panic!("turn did not succeed: {}", event.data)
                 }
+                _ => seen.push(event),
             }
-            Ok(Ok(None)) | Ok(Err(_)) | Err(_) => return matched,
         }
-    }
-}
-
-fn is_session_idle(payload: &Value, session_id: &str) -> bool {
-    payload.get("type").and_then(Value::as_str) == Some("session.idle")
-        && payload
-            .get("properties")
-            .and_then(|p| p.get("sessionID"))
-            .and_then(Value::as_str)
-            == Some(session_id)
-}
-
-/// A tool part finalized in the `error` state — the structured-failure signal.
-fn tool_part_errored(payload: &Value) -> bool {
-    let part = payload.get("properties").and_then(|p| p.get("part"));
-    let is_tool = part.and_then(|p| p.get("type")).and_then(Value::as_str) == Some("tool");
-    let status = part
-        .and_then(|p| p.get("state"))
-        .and_then(|s| s.get("status"))
-        .and_then(Value::as_str);
-    is_tool && status == Some("error")
-}
-
-/// Mirror `runner-opencode`'s payload unwrapping (`payload` envelope or raw).
-fn event_payload(event: &OpenCodeEvent) -> Option<Value> {
-    let value = serde_json::from_str::<Value>(&event.data).ok()?;
-    if let Some(payload) = value.get("payload") {
-        return Some(payload.clone());
-    }
-    Some(value)
+    };
+    tokio::time::timeout(Duration::from_secs(240), drain)
+        .await
+        .expect("turn timed out");
+    seen
 }

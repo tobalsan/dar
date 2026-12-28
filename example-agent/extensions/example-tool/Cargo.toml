@@ -33,5 +33,6 @@ tempfile = "3"
 opencode-client = { package = "dar-opencode-client", path = "../../../crates/opencode-client" }
 cap-chat = { package = "dar-cap-chat", path = "../../../crates/cap-chat" }
 cap-runner = { package = "dar-cap-runner", path = "../../../crates/cap-runner" }
+runner-core = { package = "dar-runner-core", path = "../../../crates/runner-core" }
 chat-pi = { package = "dar-chat-pi", path = "../../../extensions/chat-pi" }
 tokio = { version = "1.43", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
