@@ -238,24 +238,36 @@ mod supported {
             }))
         }
 
+        const PROCARGS_ATTEMPTS: usize = 10;
+
         pub(super) fn has_marker(pid: libc::pid_t, entry: &[u8]) -> bool {
             let max_size = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
             if max_size <= 0 {
                 return false;
             }
             let mut bytes = vec![0u8; max_size as usize + mem::size_of::<libc::c_int>()];
-            let mut size = bytes.len();
             let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-            let status = unsafe {
-                libc::sysctl(
-                    mib.as_mut_ptr(),
-                    3,
-                    bytes.as_mut_ptr().cast(),
-                    &mut size,
-                    ptr::null_mut(),
-                    0,
-                )
-            };
+            let mut size = bytes.len();
+            let mut status = -1;
+            // The kernel sometimes fails this read with EIO for a live process.
+            // Without a retry, a marked process looks unmarked and survives.
+            for _ in 0..PROCARGS_ATTEMPTS {
+                size = bytes.len();
+                status = unsafe {
+                    libc::sysctl(
+                        mib.as_mut_ptr(),
+                        3,
+                        bytes.as_mut_ptr().cast(),
+                        &mut size,
+                        ptr::null_mut(),
+                        0,
+                    )
+                };
+                if status == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::EIO) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
             // The kernel can truncate to the supplied capacity and omit the
             // beginning of the buffer. Its layout is ambiguous in that case.
             status == 0
