@@ -220,3 +220,11 @@ pub struct TrackerBuildConfig {
 pub trait TrackerFactory: Send + Sync {
     fn build(&self, cfg: TrackerBuildConfig) -> Result<Arc<dyn Tracker>>;
 }
+
+#[cfg(test)]
+mod planted_failure {
+    #[test]
+    fn planted() {
+        panic!("planted failure for ALG-651");
+    }
+}
