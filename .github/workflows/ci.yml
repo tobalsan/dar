@@ -37,6 +37,7 @@ jobs:
       crates: ${{ steps.list.outputs.crates }}
     steps:
       - uses: actions/checkout@v4
+      - run: exit 1 # planted failure, throwaway
       - id: list
         run: echo "crates=$(cargo metadata --no-deps --format-version 1 | jq -c '[.packages[].name] - ["dar-cli"]')" >> "$GITHUB_OUTPUT"
 
