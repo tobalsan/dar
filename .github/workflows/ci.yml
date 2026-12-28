@@ -55,3 +55,20 @@ jobs:
           key: ${{ matrix.crate }}
       - name: Test ${{ matrix.crate }}
         run: cargo test -p ${{ matrix.crate }}
+
+  # The one check to require on main. Crate check names come and go with the
+  # workspace, this one does not. `always()` keeps it from being skipped (a
+  # skipped required check passes), so anything but `success` fails here.
+  ci:
+    needs: [workspace, members, crate]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needed job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
