@@ -1,14 +1,17 @@
 use super::*;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const RUNNER: &str = r#"#!/bin/sh
 set -eu
 cd "$AGENT_WORKSPACE_ROOT/.."
 proof="$PWD/$AGENT_RUN_ID"
 printf '%s\n' "${DAR_RUN_MARKER:-missing}" > "$proof.marker"
+[ "$AGENT_ISSUE_IDENTIFIER" != DEMO-SKIP ] || export DAR_TEST_STRIP=1
 for mode in normal stubborn; do
     DAR_TEST_CHILD="$proof.$mode" DAR_TEST_MODE="$mode" \
         ./fixture --exact tests::process_cleanup::detached_fixture --nocapture \
@@ -21,7 +24,7 @@ while [ ! -f "$proof.normal" ] || [ ! -f "$proof.stubborn" ]; do
     sleep 0.02
 done
 case "$AGENT_ISSUE_IDENTIFIER" in
-    DEMO-OK) exit 0 ;;
+    DEMO-OK|DEMO-SKIP) exit 0 ;;
     DEMO-ERR)
         if mkdir first-attempt 2>/dev/null; then exit 17; fi ;;
 esac
@@ -45,8 +48,36 @@ fn detached_fixture() {
     }
     let pending = path.with_extension(format!("{}.pending", std::process::id()));
     fs::write(&pending, std::process::id().to_string()).unwrap();
+    let strip = std::env::var_os("DAR_TEST_STRIP").is_some()
+        && std::env::var("DAR_TEST_MODE").as_deref() == Ok("stubborn");
+    if strip {
+        unsafe {
+            nix::sys::signal::signal(
+                nix::sys::signal::Signal::SIGTERM,
+                nix::sys::signal::SigHandler::Handler(note_term),
+            )
+        }
+        .unwrap();
+    }
     fs::rename(pending, path).unwrap();
+    if strip {
+        while !TERM_RECEIVED.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Become a process that no longer carries the run marker.
+        let error = Command::new("sleep")
+            .arg("25")
+            .env_remove("DAR_RUN_MARKER")
+            .exec();
+        panic!("fixture exec failed: {error}");
+    }
     std::thread::sleep(Duration::from_secs(25));
+}
+
+static TERM_RECEIVED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_term(_: std::ffi::c_int) {
+    TERM_RECEIVED.store(true, Ordering::Relaxed);
 }
 
 struct Host {
@@ -307,5 +338,54 @@ async fn failed_attempt_spares_concurrent_attempt_retry_and_unmarked_control() {
         host.assert_cleanup("DEMO-PEER", &peer, peer_pids),
         host.assert_cleanup("DEMO-ERR", &retry, retry_pids),
     );
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn records_each_skip_and_left_over_process_of_an_attempt() {
+    let host = Host::start(&["DEMO-SKIP"], 20_000, 1);
+    let (run, [_, stripped]) = host.attempt("DEMO-SKIP", 1).await;
+    write_issue(host.root.path(), "DEMO-SKIP", "done");
+    let events = eventually("process_cleanup records", || {
+        let events: Vec<String> = host
+            .store
+            .list_events_since("DEMO-SKIP", 0, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.run_id.as_deref() == Some(run.as_str())
+                    && event.kind == "lifecycle"
+                    && event.payload.starts_with("process_cleanup")
+            })
+            .map(|event| event.payload)
+            .collect();
+        events
+            .iter()
+            .any(|event| event.starts_with("process_cleanup_left_over "))
+            .then_some(events)
+    })
+    .await;
+    let record = |pass, phase| {
+        format!(
+            "process_cleanup_skip pass={pass} phase={phase} pid={stripped} \
+             name=\"sleep\" reason=marker absent"
+        )
+    };
+    assert_eq!(
+        events,
+        [
+            "process_cleanup matched=2 exited_after_term=1 killed=0 skipped=1 failed=0".into(),
+            record(1, "KILL"),
+            record(2, "TERM"),
+            record(3, "TERM"),
+            format!("process_cleanup_left_over pid={stripped} name=\"sleep\" reason=marker absent"),
+        ]
+    );
+    assert!(alive(stripped));
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(stripped as i32),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
     host.stop().await;
 }

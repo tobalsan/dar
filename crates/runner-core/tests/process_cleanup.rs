@@ -86,6 +86,24 @@ fn skips_a_survivor_that_execs_without_the_marker() {
 }
 
 #[test]
+fn stops_a_child_that_starts_after_the_first_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().to_str().unwrap();
+    let pid_file = dir.path().join("late-child");
+    let mut parent = Fixture::start(
+        Some(marker),
+        &format!("spawn-on-term:{}", pid_file.display()),
+    );
+    let report = cleanup_marked_processes(marker, Duration::from_secs(1));
+    let child: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    let alive = unsafe { libc::kill(child, 0) } == 0;
+    assert!(!alive, "late child survived: {report:?}");
+    assert_eq!((report.matched, report.exited_after_term), (2, 2));
+    assert_eq!(report.left_over, []);
+    parent.assert_exits();
+}
+
+#[test]
 fn fixture_process() {
     let Ok(mode) = std::env::var("DAR_CLEANUP_FIXTURE") else {
         return;
@@ -94,18 +112,7 @@ fn fixture_process() {
         unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
     }
     if mode == "strip-marker" {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static TERM_RECEIVED: AtomicBool = AtomicBool::new(false);
-        extern "C" fn on_term(_: libc::c_int) {
-            TERM_RECEIVED.store(true, Ordering::Relaxed);
-        }
-        unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
-        println!("ready");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !TERM_RECEIVED.load(Ordering::Relaxed) {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        await_term_after_ready();
         let error = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "fixture_process"])
             .env("DAR_CLEANUP_FIXTURE", "normal")
@@ -114,6 +121,33 @@ fn fixture_process() {
             .exec();
         panic!("fixture exec failed: {error}");
     }
+    if let Some(pid_file) = mode.strip_prefix("spawn-on-term:") {
+        await_term_after_ready();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "fixture_process"])
+            .env("DAR_CLEANUP_FIXTURE", "normal")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::fs::write(pid_file, child.id().to_string()).unwrap();
+        std::process::exit(0);
+    }
     println!("ready");
     std::thread::sleep(Duration::from_secs(30));
+}
+
+/// Report ready, then wait for SIGTERM.
+fn await_term_after_ready() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static TERM_RECEIVED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn on_term(_: libc::c_int) {
+        TERM_RECEIVED.store(true, Ordering::Relaxed);
+    }
+    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
+    println!("ready");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !TERM_RECEIVED.load(Ordering::Relaxed) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
