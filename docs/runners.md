@@ -39,10 +39,26 @@ XDG dirs + config).
 When an orchestrator run attempt ends on macOS or Linux, Dar also checks for
 surviving processes owned by the same OS user, including detached descendants.
 Dar signals only processes carrying the attempt's exact `DAR_RUN_MARKER`.
-It rechecks their start time and marker before each signal, sends SIGTERM first,
-and gives survivors up to five seconds before SIGKILL. This runs in the
-background alongside the existing process-group shutdown. Cleanup events
-record counts for the attempt.
+It rechecks their start time and marker before each signal. This runs in the
+background alongside the existing process-group shutdown.
+
+Dar repeats the scan and stop sequence in at most 3 passes. One pass sends
+SIGTERM, waits, then sends SIGKILL to the survivors. The first pass waits up to
+five seconds, and each later pass waits up to two seconds. The whole cleanup
+takes about 10 seconds at most. A later pass checks a skipped process again, and
+finds marked children that started after an earlier scan. A pass that leaves no
+work ends the cleanup.
+
+Cleanup events record counts for the attempt, one count for each process. They
+also write these records to the log and to the run history:
+
+- `process_cleanup_skip`: a check did not permit a signal. It has `pass`,
+  `phase` (`TERM`, `wait` or `KILL`), `pid`, `name` and `reason`. Dar writes it
+  also when a later pass stops the process.
+- `process_cleanup_left_over`: the process is still there, or Dar cannot read
+  it, after the last pass. It has `pid`, `name` and `reason`. Stop it by hand.
+
+The records contain no environment values and no command lines.
 
 - Processes with unreadable environments or a missing marker are skipped. This
   includes processes whose environment was stripped by `env -i`, tools that

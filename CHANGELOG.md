@@ -9,6 +9,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+- Process cleanup after a run now repeats its scan and stop sequence, in at most 3 passes and about 10 seconds. A process that was skipped through a temporary check failure, or a marked child that started late, no longer stays alive. New `process_cleanup_skip` and `process_cleanup_left_over` records give the pid, command name and reason. `skipped` in the `process_cleanup` summary now counts only processes whose final result is a skip, so do not compare it with older events.
 - Fixed process cleanup on macOS: a finished run no longer leaves a marked detached process alive when the system fails to read its environment on the first try.
 - **⚠ BREAKING** The `opencode` runner and chat backend now need OpenCode 2.x (tested with 2.5.1). OpenCode 1.x no longer works, and `dar doctor` rejects it. DAR now takes your login from `opencode auth export` at each start, so a new `opencode auth login` reaches existing session folders. Host tools are direct `dar_<tool>` tools, and a turn that the provider rejects ends the run as failed. Agent tools do not get the server password, and `opencode serve` stops when `dar` exits. A chat compaction no longer needs a configured model. Channel extensions get no published file from an `opencode` chat.
 - `runner.thinking` (alias `effort`) now sets the reasoning effort of `opencode` runner and scheduler runs. An unknown word fails at start and in `dar doctor`. Scheduler jobs now accept the `effort` alias for every runner.

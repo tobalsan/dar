@@ -2003,15 +2003,24 @@ impl Orchestrator {
                             report.skipped,
                             report.failed,
                         );
-                        logging::ev(&cleanup_issue, "process_cleanup", &counts);
-                        if let Err(error) = store.insert_event(&NewEvent {
-                            run_id: Some(&cleanup_run_id),
-                            issue_identifier: &cleanup_issue,
-                            kind: "lifecycle",
-                            payload: &format!("process_cleanup {counts}"),
-                            ts: Utc::now(),
-                        }) {
-                            tracing::warn!(issue = %cleanup_issue, "process_cleanup SQLite write failed: {error:#}");
+                        let record = |event: &str, fields: &str| {
+                            logging::ev(&cleanup_issue, event, fields);
+                            if let Err(error) = store.insert_event(&NewEvent {
+                                run_id: Some(&cleanup_run_id),
+                                issue_identifier: &cleanup_issue,
+                                kind: "lifecycle",
+                                payload: &format!("{event} {fields}"),
+                                ts: Utc::now(),
+                            }) {
+                                tracing::warn!(issue = %cleanup_issue, "{event} SQLite write failed: {error:#}");
+                            }
+                        };
+                        record("process_cleanup", &counts);
+                        for skip in &report.skips {
+                            record("process_cleanup_skip", &skip.to_string());
+                        }
+                        for process in &report.left_over {
+                            record("process_cleanup_left_over", &process.to_string());
                         }
                     });
                 });
